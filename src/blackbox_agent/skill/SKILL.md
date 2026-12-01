@@ -82,6 +82,16 @@ and when you have evidence. Name the idea, the gate or objective, the result whe
    checks or data are unavailable, report the missing evidence and leave the result unverified. Commit only the
    paths you own. Keep machine-specific paths and private context out of public site artifacts.
 
+## Add an Analysis report
+
+Commit a readable Markdown report under `analysis/` and its media-rich HTML and relative assets under `site/`.
+Pair them with the Markdown note’s `html: ../site/analysis/<report>.html` front matter. Register the report in
+`sources/README.md` with links to both forms. Verify the row and **Open full page** in Black box → Analysis. The
+viewer also lists the report under References → Analysis reports. Use `site/nav.json` for live workspaces.
+
+When you add a report, tell Zach in the active chat as soon as it is available. Give the report title, a clickable
+link to its full page or Analysis entry, and one sentence on what it adds. Keep working after the update.
+
 ## Set a goal and link the plan
 
 Use the box's actual objective, gate IDs, scorecard diagnostics, and spec requirement IDs. Translate the requested

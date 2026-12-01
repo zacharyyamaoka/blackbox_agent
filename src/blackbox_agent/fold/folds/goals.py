@@ -222,6 +222,8 @@ def lines_of(goal: dict, ev: dict, box: dict, links: dict, ids: dict, as_of: str
                 w = "met"
             elif ts(as_of) > ts(goal["due"]):
                 w = "missed"
+            elif cur is None:
+                w = "cannot judge yet"
             elif passes:
                 w = "passes now"
             elif _met(core, c["op"], e["value"], c["target"]) and ts(e["end"]) <= ts(goal["due"]):

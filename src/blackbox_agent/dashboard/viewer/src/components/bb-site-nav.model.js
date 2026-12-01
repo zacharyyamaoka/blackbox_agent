@@ -23,7 +23,7 @@ export const SCHEMA = 'bb-site-nav/1';
 export const LAYOUTS = ['switcher', 'two-rows'];
 /** The fold order of the viewer's tabs (lane NAV's nav.json, measured at 1280 / 1024 / 390): 1 folds last. */
 export const BOX_PRIORITY = { overview: 1, spec: 2, feedback: 2, iterations: 2, ablation: 3, analysis: 3, ideas: 3,
-  agents: 4, activity: 4, audits: 4, references: 4, notes: 4, goals: 3, triggers: 4 };
+  agents: 4, activity: 4, audits: 4, references: 4, notes: 4, goals: 3, triggers: 4, skills: 3, files: 3 };
 export const OWN_TAB_PRIORITY = 4;
 const ID = /^[a-z0-9][a-z0-9-]*$/;
 // a path inside the site, relative to nav.json: no scheme, no leading /, no .. (nav.json sits at the site's root)
@@ -88,6 +88,55 @@ export function validate(doc) {
   if (order.length !== dashIds.length || !dashIds.every((id) => order.includes(id)) || new Set(order).size !== order.length)
     out.push('order must name every dashboard once');
   if (isObj(site) && site.home !== undefined && !dashIds.includes(site.home)) out.push(`site.home: no dashboard ${JSON.stringify(site.home)}`);
+  out.push(...validateLanding(doc.landing));
+  return out;
+}
+
+// a video or a picture inside the site, relative to nav.json and never under solutions/ (src/scenes/scene.js mediaUrl)
+const mediaPath = (p, kind) => str(p) && REL.test(p) && !/(?:^|\/)solutions\//.test(p) && kind.test(p);
+const VIDEO = /\.(webm|mp4|ogv|mov)$/i;
+const IMAGE = /\.(png|jpg|jpeg|webp)$/i;
+const LANDING_TONES = ['ok', 'warn', 'bad'];
+
+/** The landing blocks' keys (CONTRACT §30): `landing.hero`, `landing.results`, and `short` / `note` / `card` / `clip` on a
+    `progress_metrics` entry. Only these keys are checked: every other key under `landing` passes as it always has. */
+export function validateLanding(landing) {
+  const out = [];
+  if (!isObj(landing)) return out;
+  const words = (value, where) => { if (value !== undefined && typeof value !== 'string') out.push(`${where}: text`); };
+  const clip = (c, where) => {
+    if (c === undefined) return;
+    if (!isObj(c)) { out.push(`${where}: an object {video, poster, caption}`); return; }
+    if (c.video !== undefined && !mediaPath(c.video, VIDEO)) out.push(`${where}.video: ${JSON.stringify(c.video)} is not a video file inside the site (.mp4, .webm, .ogv, .mov; relative, no .., not under solutions/)`);
+    if (c.poster !== undefined && !mediaPath(c.poster, IMAGE)) out.push(`${where}.poster: ${JSON.stringify(c.poster)} is not a picture file inside the site (.png, .jpg, .jpeg, .webp; relative, no .., not under solutions/)`);
+    words(c.caption, `${where}.caption`);
+  };
+  const hero = landing.hero;
+  if (hero !== undefined && !isObj(hero)) out.push('landing.hero: an object {headline, text, status, clip}');
+  else if (hero) {
+    words(hero.headline, 'landing.hero.headline');
+    words(hero.text, 'landing.hero.text');
+    if (hero.status !== undefined) {
+      if (!isObj(hero.status) || !str(hero.status.text)) out.push('landing.hero.status: an object {tone, text, note} with a text');
+      else {
+        if (hero.status.tone !== undefined && !LANDING_TONES.includes(hero.status.tone)) out.push(`landing.hero.status.tone: ${JSON.stringify(hero.status.tone)} is ${LANDING_TONES.map((t) => `"${t}"`).join(', ')} or left out`);
+        words(hero.status.note, 'landing.hero.status.note');
+      }
+    }
+    clip(hero.clip, 'landing.hero.clip');
+  }
+  if (landing.results !== undefined) {
+    if (!isObj(landing.results)) out.push('landing.results: an object {title, text}');
+    else { words(landing.results.title, 'landing.results.title'); words(landing.results.text, 'landing.results.text'); }
+  }
+  if (Array.isArray(landing.progress_metrics)) landing.progress_metrics.forEach((m, i) => {
+    if (!isObj(m)) return;
+    const where = `landing.progress_metrics[${i}]`;
+    words(m.short, `${where}.short`);
+    words(m.note, `${where}.note`);
+    if (m.card !== undefined && typeof m.card !== 'boolean') out.push(`${where}.card: true or false`);
+    clip(m.clip, `${where}.clip`);
+  });
   return out;
 }
 
@@ -116,6 +165,11 @@ export function makeModel(doc, navUrl, { own = [], pages = pagesFor(null) } = {}
       dash.kind = 'viewer';
       const listed = Array.isArray(d.tabs) ? d.tabs.map((t) => ({ id: t.id, label: t.label || PAGE_LABELS[t.id] || t.id, short: t.short, priority: t.priority }))
         : pages.map((p) => ({ id: p, label: PAGE_LABELS[p] }));
+      if (d.id === 'blackbox' && Array.isArray(d.tabs)) {
+        for (const page of ['skills', 'files']) {
+          if (pages.includes(page) && !listed.some((item) => item.id === page)) listed.push({ id: page, label: PAGE_LABELS[page] });
+        }
+      }
       const tabs = listed.concat(own.filter((t) => !listed.some((x) => x.id === t.slug)).map((t) => ({ id: t.slug, label: t.label, own: true })));
       dash.tabs = tabs.map((t, i) => ({ id: t.id, label: t.label, short: t.short || t.label, own: !!t.own, index: i,
         priority: t.priority ?? (t.own ? OWN_TAB_PRIORITY : BOX_PRIORITY[t.id] ?? 2), href: `${dash.href}#${t.id}` }));

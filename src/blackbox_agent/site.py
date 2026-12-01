@@ -55,6 +55,7 @@ LANDING = "index.html"  # site/overrides/index.html: the box's own landing, the 
 STRAY_LANDING = ("site/index.html is not used: move it to site/overrides/index.html to replace the stock landing, "
                  "or delete it")
 STATE = "site/data/state.json"
+ACTIVITY_LABELS = "activity-labels.json"
 JUNIT = "site/data/junit.xml"
 JUNIT_DIR = "site/data/junit"  # one junit per commit (<sha7>.xml[.gz]) for the Spec page's History; a box opts in
 EXPORT_SLICES = ("playback",)  # viewer CONTRACT §4: the one slice a box's own export writes into state.json
@@ -190,6 +191,29 @@ def fold(box: Path, sha: str, cwd: Path, junit: str | None, junit_dir: str | Non
     return state
 
 
+def _label_public_activity(box: Path, sha: str, state: dict) -> None:
+    try:
+        labels = json.loads(git(box, "show", f"{sha}:{ACTIVITY_LABELS}"))
+    except json.JSONDecodeError as error:
+        raise BoxError(f"{ACTIVITY_LABELS}: invalid JSON at line {error.lineno}") from error
+    if not isinstance(labels, dict):
+        raise BoxError(f"{ACTIVITY_LABELS}: expected an object of full commit SHAs and public labels")
+
+    # The fold's commit column uses Git's unique abbreviations. Resolve full keys in
+    # the same history so a supplied prefix can never replace the wrong subject.
+    commits = dict(line.split() for line in git(box, "log", "--format=%H %h", sha).splitlines())
+    by_short = {}
+    for commit, label in labels.items():
+        if commit not in commits:
+            raise BoxError(f"{ACTIVITY_LABELS}: each key must be a full commit SHA in the built ref's history")
+        if not isinstance(label, str) or not label.strip() or label.splitlines() != [label]:
+            raise BoxError(f"{ACTIVITY_LABELS}: expected one nonempty line of public text for commit {commit}")
+        by_short[commits[commit]] = label
+    for row in (state.get("activity") or {}).get("recent", []):
+        if row["kind"] == "commit" and row["commit"] in by_short:
+            row["what"] = by_short[row["commit"]]
+
+
 def build(box: Path, out: Path, ref: str = "HEAD", local: bool = False, *, handoff_local: bool = False,
           site_cache: bool = False) -> dict:
     """Write the box's site at `ref` into `out` (replacing an earlier build there); returns blackbox-build.json.
@@ -244,6 +268,10 @@ def build(box: Path, out: Path, ref: str = "HEAD", local: bool = False, *, hando
                     raise BoxError(f"{JUNIT_DIR}/{f.name} names a host or a home path: rebuild it with the box's site build")
             junit_dir_arg = JUNIT_DIR
         fresh = fold(box, sha, root, junit_arg, junit_dir_arg)
+        # Legacy standalone reports are outside site/. Carry the report itself;
+        # new reports keep their assets together under site/ so relative media resolves.
+        reports = {r["_report"] for r in fresh.get("analysis", []) if r.get("_report")}
+        _extract(box, sha, sorted(p for p in reports if not p.startswith("site/")), site / "data" / "files")
         shown = subprocess.run(["git", "-C", str(box), "show", f"{sha}:{STATE}"], capture_output=True, text=True)
         committed = json.loads(shown.stdout) if shown.returncode == 0 and shown.stdout.strip() else {}
         carry = {k: committed[k] for k in EXPORT_SLICES if k in committed and k not in fresh}
@@ -256,8 +284,21 @@ def build(box: Path, out: Path, ref: str = "HEAD", local: bool = False, *, hando
         record["kept"] = sorted(carry)
         (site / "data").mkdir(parents=True, exist_ok=True)
         from blackbox_agent import sources
+        from blackbox_agent import transcripts
 
         here = sources.machine()
+        if (site / transcripts.SITE_PATH).exists() or (site / transcripts.SITE_PATH).is_symlink():
+            raise BoxError(f"site/{transcripts.SITE_PATH} is reserved for machine-local transcript exports")
+        if any(path.startswith("sources/local/") for path in tracked):
+            raise BoxError("sources/local/ holds private working copies and must stay out of Git")
+        transcript_rows = []
+        if transcripts.MANIFEST in tracked:
+            try:
+                transcript_rows = transcripts.catalog(git(box, "show", f"{sha}:{transcripts.MANIFEST}"))
+            except ValueError as error:
+                raise BoxError(f"{transcripts.MANIFEST}: {error}") from error
+        if transcript_rows and (local or handoff_local):
+            state["source"]["local_transcripts"] = True
         links = state.get("links")
         if links is not None:
             n_private = len(sources.private_keys(links))
@@ -269,6 +310,8 @@ def build(box: Path, out: Path, ref: str = "HEAD", local: bool = False, *, hando
             else:
                 record["links"] = {"mode": "public", "sources": len(links.get("sources") or []), "private": n_private,
                                    "located": None, "broken": None}
+        if not local and ACTIVITY_LABELS in tracked:
+            _label_public_activity(box, sha, state)
         (site / "data" / "state.json").write_text(json.dumps(state, indent=1, ensure_ascii=False) + "\n")
 
         values = {"name": who["name"], "owner": who["owner"], "repo": who["repo"]}
@@ -306,21 +349,26 @@ def build(box: Path, out: Path, ref: str = "HEAD", local: bool = False, *, hando
             _count_overrides(site, record["overrides"])
         record["preload"] = _preload(site)
         (site / ".nojekyll").write_text("")
-        record["digest"] = digest(site)
-        (site / RECORD).write_text(json.dumps(record, indent=1) + "\n")
         if here is not None and not (record["links"] or {}).get("mode") == "local":
             # the leak gate: nothing this machine knows privately may be in a public build (WHY refuse, not scrub: a
             # scrubbed page would read as complete; the fix belongs in the box's files, which check names)
             # allowed: the box's own words, and the package's (its landing, nav and fold write English of their own,
             # which may share a run of words with a note: the stock landing did, on blackbox_agent_agent)
-            side = sources.private_side(links, who["repo"], lambda: sources.box_text(box, sha) + "\n"
-                                        + sources.package_text(TEMPLATE, FOLD.parent), here)
+            # A public label is part of the generated output. It cannot authorize its own text.
+            side = sources.private_side(links, who["repo"], lambda: sources.box_text(
+                box, sha, exclude=(ACTIVITY_LABELS,)) + "\n" + sources.package_text(TEMPLATE, FOLD.parent), here)
             prefix = f"https://github.com/{who['owner']}/{who['repo']}/blob/{sha}/" if who["owner"] else ""
             hits = [h for h in sources.leak_scan(site, side, public_blob_prefix=prefix, stock_handoff=stock_handoff)
                     if "a private name" in h or "private text" in h]
             if hits:
                 raise BoxError(f"refusing to write a public build: {len(hits)} private item(s) would leave this machine "
                                f"({'; '.join(hits[:5])}); `blackbox check` names the box's lines (private-ref)")
+        # WHY after public validation and preload: these views are only for a trusted loopback build.
+        # A transcript never becomes a state slice, public asset or generated first-screen payload.
+        if local or handoff_local:
+            transcripts.stage(site, box, sha, transcript_rows, here)
+        record["digest"] = digest(site)
+        (site / RECORD).write_text(json.dumps(record, indent=1) + "\n")
         if out.exists():
             shutil.rmtree(out)
         out.parent.mkdir(parents=True, exist_ok=True)

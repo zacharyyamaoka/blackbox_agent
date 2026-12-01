@@ -75,12 +75,13 @@ class FreshBox(unittest.TestCase):
         nav = json.loads((self.box / "site" / "nav.json").read_text())
         nav["site"]["name"] = display
         self.commit({
-            "AGENTS.md": "committed operator instructions\n",
+            "AGENT.md": "committed operator instructions\n",
+            "AGENTS.md": "host-only bootstrap\n",
             "goals/G1-next.md": "---\nvibe-goal: Committed fixture milestone\n---\n",
             "ledger.jsonl": "\n",
             "site/nav.json": json.dumps(nav),
         }, "operator brief")
-        (self.box / "AGENTS.md").write_text("uncommitted private draft\n")
+        (self.box / "AGENT.md").write_text("uncommitted private draft\n")
         (self.box / "goals" / "G2-draft.md").write_text("uncommitted goal\n")
         for include in [False, True]:
             with self.subTest(include=include):
@@ -100,7 +101,7 @@ class FreshBox(unittest.TestCase):
                 self.assertIn("vt box-work done <idea> --box .", prompt)
                 self.assertIn("https://github.com/someone/some_agent", prompt)
                 # The same clipboard must steer each host with its own tools, including on public builds.
-                operating = prompt.split("## AGENTS.md at the dashboard snapshot", 1)[0]
+                operating = prompt.split("## AGENT.md at the dashboard snapshot", 1)[0]
                 shared, codex, claude = re.split(r"(?m)^### (?:Codex|Claude Code)\n", operating)
                 self.assertIn("Launch subagents for independent", shared)
                 self.assertIn("verify and\n   integrate their results", shared)
@@ -115,10 +116,13 @@ class FreshBox(unittest.TestCase):
                     self.assertIn("recurring work I explicitly requested", host)
                     self.assertIn("next run", host)
                 self.assertIn("read-only or one-off assignment", prompt)
+                self.assertIn("skills/<name>/SKILL.md", prompt)
                 self.assertEqual("committed operator instructions" in prompt, include)
                 self.assertEqual("Committed fixture milestone" in prompt, include)
+                self.assertNotIn("host-only bootstrap", prompt)
                 self.assertNotIn("uncommitted private draft", prompt)
                 self.assertNotIn("uncommitted goal", prompt)
+                self.assertFalse((site / "data/repo-files.json").exists())
 
     def test_an_override_naming_no_stock_component_is_refused(self):
         (self.box / "site" / "overrides").mkdir(parents=True)

@@ -20,7 +20,7 @@
         "base": "analysis.base",
         "view": "Thumbnails",
         "height": 640,
-        "empty": "No analysis yet. Add an HTML report under reports/, or Markdown files under analysis/ (or beside the reports); study files in ablations/ show here too."
+        "empty": "No analysis yet. Add a Markdown file under analysis/. Link a rich report under site/ with the note’s html front matter."
       }
     }
   },

@@ -5,7 +5,7 @@ from pathlib import Path
 from textwrap import dedent
 
 
-FILES = ("OBJECTIVES.md", "AGENTS.md", "PROGRESS.md", "ideas.md", "README.md", "status.json")
+FILES = ("OBJECTIVES.md", "PROGRESS.md", "ideas.md", "README.md", "status.json")
 PATH = "data/agent-handoff.md"
 
 
@@ -38,8 +38,10 @@ def prompt(who: dict, ref: str, context: dict[str, str], latest_score: str = "")
            verified Codex thread, or Claude's agent directory and SendMessage for a verified Claude session. Include
            your intended lane and ask what they already own. Coordinate before editing a shared seam. If a route is
            unavailable, state that and check the repo's current branches and worktrees.
-        3. Read `OBJECTIVES.md` and `AGENTS.md` first. Run `blackbox skill` if installed for the shared operating
-           instructions. Read the box's goals, `PROGRESS.md`, `ideas.md`, `status.json`, and relevant `ledger.jsonl`
+        3. Read `OBJECTIVES.md` and the host's repo instructions first. For the track's role and behavioral guidance, read
+           `AGENT.md` if present, otherwise `AGENTS.md` or `CLAUDE.md`. Open the relevant `skills/<name>/SKILL.md` when
+           the assignment matches it. Run `blackbox skill` if installed for the shared operating instructions.
+           Read the box's goals, `PROGRESS.md`, `ideas.md`, `status.json`, and relevant `ledger.jsonl`
            entries. Choose the requested milestone or an actionable open goal, with evidence and fixed constraints.
            If neither exists, pick one bounded deliverable, such as a dev evaluation with a prediction, scorecard,
            and ledger entry. Select an eligible unowned idea for that milestone and confirm ownership. If the board
@@ -91,18 +93,8 @@ def prompt(who: dict, ref: str, context: dict[str, str], latest_score: str = "")
 
 def write(box: Path, ref: str, tracked: set[str], site: Path, who: dict, *, include_context: bool) -> str:
     """Write the handoff and return the exact stock prefix for the private prose scan."""
+    from blackbox_agent import workspace_files
     from blackbox_agent.site import git
-
-    context = {}
-    latest_score = ""
-    # WHY local only: the handoff can include the box's working instructions. A public dashboard already has a repo
-    # link, but building it must not silently publish new source files or expand private citation targets.
-    if include_context:
-        goals = sorted(name for name in tracked if Path(name).parent == Path("goals") and name.endswith(".md"))
-        context = {name: git(box, "show", f"{ref}:{name}").rstrip() for name in (*FILES, *goals) if name in tracked}
-        if "ledger.jsonl" in tracked:
-            latest_score = next((line for line in reversed(git(box, "show", f"{ref}:ledger.jsonl").splitlines())
-                                 if line.strip()), "")
 
     nav = site / "nav.json"
     try:
@@ -110,7 +102,33 @@ def write(box: Path, ref: str, tracked: set[str], site: Path, who: dict, *, incl
     except ValueError:
         return ""  # The site bar and blackbox check already report malformed navigation.
     if not isinstance(doc, dict) or not isinstance(doc.get("site"), dict):
-        return ""  # The site bar and blackbox check already report malformed navigation.
+        return ""
+
+    context = {}
+    latest_score = ""
+    # WHY local only: the handoff can include the box's working instructions. A public dashboard already has a repo
+    # link, but building it must not silently publish new source files or expand private citation targets.
+    if include_context:
+        goals = sorted(name for name in tracked if Path(name).parent == Path("goals") and name.endswith(".md"))
+        objective, *work_files = FILES
+        if objective in tracked:
+            context[objective] = git(box, "show", f"{ref}:{objective}").rstrip()
+        # WHY keep the shared instructions and the displayed track guide together when the bootstrap links to both.
+        guides = workspace_files.overview_paths(tracked, doc)
+        for name in dict.fromkeys(["BLACKBOX-AGENT.md", *guides]):
+            if name not in tracked:
+                continue
+            file = workspace_files.preview(box, ref, name)
+            if file["kind"] == "text":
+                context[name] = file["text"].rstrip()
+                if name != "BLACKBOX-AGENT.md":
+                    break
+        context.update({name: git(box, "show", f"{ref}:{name}").rstrip()
+                        for name in (*work_files, *goals) if name in tracked})
+        if "ledger.jsonl" in tracked:
+            latest_score = next((line for line in reversed(git(box, "show", f"{ref}:ledger.jsonl").splitlines())
+                                 if line.strip()), "")
+
     # WHY use the site name: a box may give its dashboard a title distinct from the README.
     name = doc["site"].get("name")
     shown = {**who, "name": name} if isinstance(name, str) and name.strip() else who

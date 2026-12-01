@@ -31,6 +31,9 @@
         "toggle": true
       }
     },
+    "transcripts": {
+      "type": "bb-transcripts"
+    },
     "pareto_energy": {
       "type": "bb-frontier",
       "settings": {
@@ -67,6 +70,7 @@
     "headliner",
     "kpis",
     "gates",
+    "transcripts",
     "pareto_energy",
     "pareto_compute",
     "pareto_code",

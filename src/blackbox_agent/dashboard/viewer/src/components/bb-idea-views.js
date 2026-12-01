@@ -968,7 +968,9 @@ bb-idea-views .dv-lanes-card { position: absolute; box-sizing: border-box; displ
 bb-idea-views .dv-lanes-card:hover { border-color: var(--dv-accent); border-left-color: var(--st, var(--dv-muted)); }
 bb-idea-views .dv-lanes-card .id { font-family: var(--dv-mono); font-size: 10.5px; color: var(--dv-muted); flex: none; }
 bb-idea-views .dv-lanes-card .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-bb-idea-views .dv-lanes-card.is-done { opacity: .72; }
+/* WHY .85, not .72: at .72 a done card's muted id and ✓ mark read 2.8:1 on white (theme_check.py, 2026-11-30); the
+   strike-through still says done */
+bb-idea-views .dv-lanes-card.is-done { opacity: .85; }
 bb-idea-views .dv-lanes-card.is-done .t { text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--dv-muted) 60%, transparent); }
 bb-idea-views .dv-lanes-card.is-fold { justify-content: center; font-style: italic; color: var(--dv-muted); border-style: dashed; border-left-style: solid; }
 bb-idea-views .dv-lanes-card .flag { flex: none; font-size: 10px; font-weight: 600; color: #8a5300; background: #f59e0b2e; border-radius: 4px; padding: 0 4px; }

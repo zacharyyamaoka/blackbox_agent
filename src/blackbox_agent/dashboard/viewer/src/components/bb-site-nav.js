@@ -67,7 +67,7 @@ export class BBSiteNav extends BBNav {
   static css = `
 bb-site-nav { --bb-bg: var(--data-bg, #ffffff); --bb-fg: var(--data-fg, #18181b); --bb-muted: var(--data-muted, #71717a);
   --bb-subtle: var(--data-subtle, #f4f4f5); --bb-border: var(--data-border, #e4e4e7); --bb-hover: var(--data-hover, #ececef);
-  --bb-accent: var(--data-accent, #2563eb); --bb-warn: var(--data-warn, #c98a0c); --bb-radius: var(--data-radius, 8px);
+  --bb-accent: var(--data-accent, #2563eb); --bb-warn: var(--data-warn, #a16207); --bb-radius: var(--data-radius, 8px);
   --bb-font: var(--data-font, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif); color-scheme: light; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) bb-site-nav { --bb-bg: var(--data-bg, #111113); --bb-fg: var(--data-fg, #ececef);
   --bb-muted: var(--data-muted, #9a9aa3); --bb-subtle: var(--data-subtle, #1c1c20); --bb-border: var(--data-border, #2c2c31);

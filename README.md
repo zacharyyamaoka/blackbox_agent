@@ -15,13 +15,14 @@ uvx --from git+https://github.com/zacharyyamaoka/blackbox_agent@v0 blackbox --he
 
 | Command | What it does |
 |---|---|
-| `blackbox build --box <dir> --out <dir>` | folds the box's `HEAD` into `data/state.json`, then writes its whole site: the landing, the dashboard, `nav.json`, its tabs and its other site files. `--handoff-local` includes committed operator context for a loopback server. |
+| `blackbox build --box <dir> --out <dir>` | folds the box's `HEAD` into `data/state.json`, then writes its whole site: the landing, the dashboard, `nav.json`, its tabs and its other site files. `--handoff-local` includes operator context and private transcripts for a trusted loopback server. |
 | `blackbox serve --box <dir> [--port N]` | the same build, in a temporary folder, served on `127.0.0.1`; its first line is the URL (8765, or a free port when 8765 is busy; a busy `--port` you name fails and says so) |
 | `blackbox new <dir>` | a box skeleton: `OBJECTIVES.md`, `AGENTS.md`, an empty `ledger.jsonl`, `site/nav.json`, the Pages workflow; committed on `main` |
 | `blackbox check --box <dir>` | is the box in the format (its required paths, every named file a link, every relative link landing, every `triggers.jsonl` line a `bb-trigger/1` row and every done trigger carrying the evidence its action's acceptance names, every `actions/` note a new action, every feedback note's keys as defined, every `needs.jsonl` line a `vt-need/1` question with no default where nothing may answer for him, every decided `actions.jsonl` row and review in the format), does its site build, does every `nav.json` link land on a page, what does the package replace |
 | `blackbox answer --box <dir> <need> <option>` | append his answer to one of the box's questions (`needs.jsonl`): the command the Receipt's Copy button shows for a box with no Vibe Tracks track (viewer CONTRACT §23) |
 | `blackbox review --box <dir> confirmed\|undone <id>...` | append his review of lines the agents decided for him (`actions.jsonl`): the Receipt's All look right and Undo |
 | `blackbox skill` | prints the loop (the `blackbox` skill, [`skill/SKILL.md`](skill/SKILL.md)) |
+| `blackbox skill landing-page` | prints the shared [landing-page skill](skill/landing-page/SKILL.md) for showing evidence and original sources |
 
 A box's own code writes triggers with the same type the fold reads them by (stdlib only, offline once installed):
 `from blackbox_agent.trigger import Trigger, append` then `append(box_dir, Trigger(id=..., box=..., kind=..., source={"unit": "foo.service"}, status="new"))`;
@@ -48,6 +49,14 @@ only one machine can open. `blackbox check` lists each miss as `unlinked-name` o
 the fix (the first 20 of each; `--all` for every one), and `missing-path` for a required file the box lacks
 (`README.md`, `OBJECTIVES.md`, `AGENTS.md`, `PROGRESS.md`, `ledger.jsonl`, `ideas.md`, `REFERENCES.md`, `status.json`,
 `solutions/`). A file the box pins by sha256 (its frozen ruler) is not linted until its next pin.
+
+## Public labels for Git activity
+
+A box can commit a root `activity-labels.json` object mapping full Git commit SHAs to single-line public labels.
+A key must name a commit in the built ref's history. The build reads the file at that ref. The public activity
+feed shows the label where it would show the commit subject. Local serving keeps the original subject, and every
+build retains the commit ID, author, timestamp, activity count and ledger rows. Labels apply only to the stock
+Git activity feed. The public privacy check still scans the generated labels.
 
 ## Deploy: seven lines in the box
 
@@ -128,6 +137,45 @@ or path, a block id, a run of six words from a cited note the box does not say i
 file that names a private place (`private-ref`), a citation of a key SOURCES.md does not list (`unknown-key`) and a
 private key that does not resolve here (`source-unresolved`).
 
+## Original session transcripts
+
+Commit a small catalog at `sources/transcripts.json` for the sessions that informed the track. Use their original start
+times with an offset and titles suitable for the repository. Keep the full exports at their canonical archive.
+
+```json
+{
+  "transcripts": [
+    {
+      "session": "12345678-1234-1234-1234-123456789abc",
+      "agent": "Claude Code",
+      "title": "Kickoff",
+      "started": "2026-11-27T17:00:00Z"
+    }
+  ]
+}
+```
+
+The machine roots file above lets the builder resolve Markdown exports by exact UUID in each file's front matter.
+It looks under `Sources/Chats/<exporter>/` in the configured notes root for `<date> — <first eight UUID characters> (CHAT).md`
+and its dated split pages. A deliberate local copy can go in the ignored path `sources/local/<full UUID>.md` with
+the same `session:` front matter, for example on a machine without the archive. Rename or move the root in the machine
+configuration once. The catalog needs no absolute paths.
+
+On loopback, open `dashboard/#agents?tab=transcripts` for the stock table and timeline. A registered live agent session
+gets a **Transcript** link to `dashboard/#agents?session=<full UUID>`. Historical sessions remain in the catalog after
+the agent is no longer on the live roster. Click either a table row or a timeline point to open its original Markdown.
+A missing export stays visible in the catalog with its availability. Attached media in archived Markdown appears as
+attachment labels in the reader. It issues no image requests from the archive.
+
+`blackbox serve` and loopback-owner builds with `--handoff-local` stage the registered archive text as derived local
+assets. Build again to pick up archive changes. Ordinary builds and `blackbox serve --public` omit those assets.
+Keep all outputs built with `--handoff-local` on the trusted loopback host.
+
+Opened as a Vibe Tracks track (`http://127.0.0.1:<port>/box/<track>/`), the viewer asks `vt serve` for the archive
+instead, whether or not the box commits a catalog: Vibe Tracks lists every chat it attributes to the track (joined to
+it, or it or a subagent ran in the box's folder) plus the catalog's rows, with each chat's first own message as its
+summary. The Overview shows the table after the gates, led by a one-line prior context.
+
 ## The site a build writes
 
 ```text
@@ -135,6 +183,7 @@ index.html             the landing: the goal, the progress, "Open the dashboard 
 nav.json               the site bar on every page (bb-site-nav/1): the box's site/nav.json, or the Black box only
 data/state.json        the fold of the commit (bb-state/1); the box export's `playback` slice is kept
 data/local/sources/    blackbox serve only: the private notes a box cites, staged for source-highlighter (never public)
+data/local/transcripts/ loopback builds only: the resolved archived chats registered by session ID
 data/files/<path>      each picture the box's docs show from outside site/ (a note's pictures draw from here and site/)
 dashboard/             the dashboard: the viewer's components, the stock parts they load, the tab templates
 overrides/<tag>.js     the box's own components, wired in by an import map (the dashboard counts them, and the landing)

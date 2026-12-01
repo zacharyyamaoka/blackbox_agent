@@ -134,7 +134,10 @@ def from_folder(tree) -> tuple[list[dict], dict]:
     return rows, got["properties"]
 
 
-def fold(facts: dict):
+AFTER = ("analysis",)
+
+
+def authored_references(facts: dict):
     t = facts["tree"]
     text = t.text("REFERENCES.md")
     folder = from_folder(t)[0] if _notes.note_files(t, "references") else None
@@ -155,3 +158,17 @@ def fold(facts: dict):
     if text is None:
         return None
     return from_list(text)
+
+
+def fold(facts: dict):
+    authored = authored_references(facts)
+    rows = list(authored or [])
+    for report in facts["state"].get("analysis", []):
+        if report["kind"] != "report":
+            continue
+        rows.append({
+            "id": report["id"], "n": len(rows) + 1, "title": report["title"],
+            "section": "Analysis reports", "kind": "local", "source": report["path"],
+            "url": report["url"], "_analysis": report["id"],
+        })
+    return rows if rows else authored

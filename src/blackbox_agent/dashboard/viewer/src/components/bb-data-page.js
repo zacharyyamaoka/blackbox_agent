@@ -7,6 +7,7 @@ import { BBElement, esc } from '../core/element.js';
 import { register } from '../core/registry.js';
 import { get, splitOf } from '../core/slices.js';
 import { loadViews } from '../core/kit.js';
+import { analysisPages } from '../core/analysis.js';
 import { noteRows, notePages } from '../core/notes.js';
 import { deriveRows } from '../core/derive.js';
 import schema from './bb-data-page.schema.js';
@@ -81,7 +82,11 @@ export class BBDataPage extends BBElement {
   static css = `
 bb-data-page .bbd { display: flex; gap: 12px; min-width: 0; }
 bb-data-page .bbd > data-facets { flex: 0 0 220px; min-width: 0; }
-bb-data-page .bbd > data-views { flex: 1 1 auto; min-width: 0; }
+bb-data-page .bbd > .bbd-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+bb-data-page .bbd-main > data-views { flex: 1 1 auto; min-width: 0; }
+bb-data-page .bbd-missing { border: 1px solid var(--bb-border, #8884); border-radius: 8px; padding: 10px 12px; font-size: 13px; line-height: 1.45; }
+bb-data-page .bbd-missing[hidden] { display: none; }
+bb-data-page .bbd-missing b { display: block; margin-bottom: 2px; }
 @media (max-width: 700px) { bb-data-page .bbd { flex-direction: column; } bb-data-page .bbd > data-facets { flex: none; } }
 /* CONTRACT §22.4: a row whose status badge says obsolete is kept, greyed and struck through (feedback that no longer
    applies, a trigger dropped). WHY keyed on the stock badge (data-ui's display: status writes data-state): data-ui has no
@@ -90,7 +95,10 @@ bb-data-page [data-id]:has(.dv-state[data-state="obsolete"]) { opacity: .55; }
 bb-data-page [data-id]:has(.dv-state[data-state="obsolete"]) :is(td, .dv-cell, .dv-card-title) { text-decoration: line-through; }
 `;
 
-  readList() { return [this.settings.slice, ...alsoOf(this.settings)]; }
+  readList() {
+    const { slice } = this.settings;
+    return [slice, ...alsoOf(this.settings), ...(slice === 'references' ? ['analysis'] : [])];
+  }
 
   async render() {
     const s = this.settings;
@@ -107,11 +115,14 @@ bb-data-page [data-id]:has(.dv-state[data-state="obsolete"]) :is(td, .dv-cell, .
     const doc = text ? core.parseBase(text) : stockBase(list, s.slice);
     delete doc.data; // WHY: hosted unchanged; the rows are the slice's, whatever file the preset was written against
     let changed = relabelObjective(doc, this.data.objective);
-    // CONTRACT §28: a view that reads another slice (`from:`) is offered only when the state holds that slice's rows
+    // CONTRACT §28: a view that reads another slice (`from:`). §29 (Zach, 2026-11-27): a slice the state does not hold
+    // keeps its views listed, and each says what the box adds to fill it; WHY: §28 dropped them, and on 48 of ~64
+    // boxes the Iterations tab's × Dataset views vanished without a word.
     const others = {};
-    for (const name of alsoOf(s)) { const l = get(this.data, name); if (Array.isArray(l) && l.length) others[name] = l; }
-    if (Array.isArray(doc.views) && doc.views.some((v) => v && v.from && v.from !== s.slice && !others[v.from])) {
-      doc.views = doc.views.filter((v) => !(v && v.from && v.from !== s.slice && !others[v.from]));
+    const missing = new Set();
+    for (const name of alsoOf(s)) { const l = get(this.data, name); if (Array.isArray(l) && l.length) others[name] = l; else missing.add(name); }
+    if (Array.isArray(doc.views) && doc.views.some((v) => v && v.from && v.from !== s.slice && !others[v.from] && !missing.has(v.from))) {
+      doc.views = doc.views.filter((v) => !(v && v.from && v.from !== s.slice && !others[v.from] && !missing.has(v.from)));
       changed = true;
     }
     if (changed) text = core.stringifyBase(doc);
@@ -133,14 +144,28 @@ bb-data-page [data-id]:has(.dv-state[data-state="obsolete"]) :is(td, .dv-cell, .
     // CONTRACT §17: a row that is a Markdown file (`_note`) opens as the note in the Obsidian-parity viewer; set before the
     // data, so data-ui keeps the host's page (its own would fetch the file)
     const notes = noteRows(rows);
-    if (notes) views.pageRenderer = notePages(views, rows);
+    const analysis = s.slice === 'analysis' || (s.slice === 'references' && rows.some((r) => r._analysis));
+    if (analysis || notes) {
+      const renderNote = notePages(views, rows);
+      views.pageRenderer = analysis ? analysisPages(renderNote, {
+        stateUrl: this.context.stateUrl, dashboard: location.href, analysis: this.data.analysis, references: s.slice === 'references',
+      }) : renderNote;
+    }
     // a note's panel is headed by its title, as Obsidian heads it by its name
-    const titleProperty = notes && rows.every((r) => typeof r.title === 'string') ? 'title' : 'id';
+    const titleProperty = (analysis || notes) && rows.every((r) => typeof r.title === 'string') ? 'title' : 'id';
     const sets = { [s.slice]: { id: `bb/${this.data.box || 'box'}/${s.slice}`, title: s.slice, titleProperty, rows } };
     for (const [name, list] of Object.entries(others)) {
       const theirs = joinRows(rowsOf(deriveRows(name, list)), rows, linkOf(doc.links, s.slice, name));
       sets[name] = { id: `bb/${this.data.box || 'box'}/${name}`, title: name, titleProperty: 'id', rows: theirs };
     }
+    for (const name of missing) sets[name] = { id: `bb/${this.data.box || 'box'}/${name}`, title: name, titleProperty: 'id', rows: [] };
+    const note = document.createElement('div');
+    note.className = 'bbd-missing';
+    note.setAttribute('role', 'status');
+    const say = (from) => {
+      note.hidden = !missing.has(from);
+      if (!note.hidden) note.innerHTML = missingNote(from);
+    };
     // the dataset a view reads: its `from:`, else the page's slice. data-views keeps the open view and the rail's
     // filters across a data swap only when told: the filters are put back by hand (routing round data-ui, §28.4)
     const fromOf = (name) => { const v = (doc.views || []).find((x) => x && x.name === name); return v && v.from && sets[v.from] ? v.from : s.slice; };
@@ -155,9 +180,11 @@ bb-data-page [data-id]:has(.dv-state[data-state="obsolete"]) :is(td, .dv-cell, .
         views.data = sets[want];
         if (keep) views.filters = keep;
         this.dataset.from = want;
+        say(want);
       });
       this.dataset.from = on;
     }
+    say(on);
     const row = document.createElement('div');
     row.className = 'bbd';
     if (s.facets) {
@@ -165,11 +192,28 @@ bb-data-page [data-id]:has(.dv-state[data-state="obsolete"]) :is(td, .dv-cell, .
       rail.setAttribute('for', views.id);
       row.append(rail);
     }
-    row.append(views);
+    const main = document.createElement('div');
+    main.className = 'bbd-main';
+    main.append(note, views);
+    row.append(main);
     this.replaceChildren(row);
   }
 }
 register(BBDataPage);
+
+/** What a box adds to fill a slice its views read (CONTRACT §29), said where the view would be. */
+const MISSING = {
+  task_results: ['No per-task breakdown in this box\'s scorecards yet.',
+    'These views break the objective down by the cases the ruler scored. Add <span class="bb-mono">tasks</span> to each '
+    + '<span class="bb-mono">solutions/&lt;id&gt;/scorecard*.json</span>: one entry per case, '
+    + '<span class="bb-mono">{"task": id, "objective": its number, "kind": its group, "verdicts": {gate: true|false}}</span>, '
+    + 'then re-score (viewer/CONTRACT.md §29; <span class="bb-mono">blackbox check</span> says which card lacks it).'],
+};
+export function missingNote(slice) {
+  const [head, body] = MISSING[slice] || [`No ${slice} rows in this box yet.`,
+    `The fold fills <span class="bb-mono">${esc(slice)}</span> from the box's committed files (viewer/CONTRACT.md).`];
+  return `<b>${head}</b>${body}`;
+}
 
 /** A stock preset names the objective in trajectory_tracking_agent's words ("Dev error", "Dev error (mm)"). Where those
     words do not fit the box (its objective is not ranked on a dev split, or its unit is not the one the preset names),

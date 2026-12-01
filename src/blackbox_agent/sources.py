@@ -377,13 +377,14 @@ def shingles(text: str) -> set[str]:
     return {" ".join(words[i:i + SHINGLE]) for i in range(len(words) - SHINGLE + 1)}
 
 
-def box_text(box: Path, ref: str = "HEAD") -> str:
-    """Every tracked text file of the box at `ref`: the words the box itself publishes (allowed in its build)."""
+def box_text(box: Path, ref: str = "HEAD", *, exclude: tuple[str, ...] = ()) -> str:
+    """The tracked prose at `ref` that the box itself publishes (allowed in its build)."""
     blob = subprocess.run(["git", "-C", str(box), "archive", "--format=tar", ref], capture_output=True).stdout
     parts = []
     with tarfile.open(fileobj=io.BytesIO(blob)) as tar:
         for member in tar.getmembers():
-            if member.isfile() and Path(member.name).suffix.lower() in TEXT_SUFFIXES and member.size < 8_000_000:
+            if (member.isfile() and member.name not in exclude and Path(member.name).suffix.lower() in TEXT_SUFFIXES
+                    and member.size < 8_000_000):
                 parts.append(tar.extractfile(member).read().decode(errors="replace"))
     return "\n".join(parts)
 

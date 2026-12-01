@@ -12,6 +12,7 @@
      <body data-state="../data/state.json"> <bb-site-nav src="../nav.json" current="blackbox" href="#{page}">
    The template's own bb-nav section is left out: the site bar draws the tabs (with the same counts) for every page.
    window.__dash = {ready, page, errors} is what a headless check waits on. */
+import { mountNotePage, rowDoc } from '../src/core/notes.js';
 import { schemas } from '../src/components/index.js';
 import { splitRoute, routeOf, withQuery } from '../src/core/route.js';
 import { tabTemplate } from '../src/core/tabs.js';
@@ -36,6 +37,15 @@ const builtIn = (page) => {
 };
 
 function route() {
+  if (/^#(?:files|skills)(?:\?|$)/.test(location.hash)) {
+    // A Git filename can contain a query separator or percent sign. Decode its query only once.
+    const { page, query } = splitRoute(location.hash);
+    return { page, id: '', tab: page, query };
+  }
+  if (location.hash.startsWith('#analysis?')) {
+    const { query } = splitRoute(location.hash);
+    if (query.entry) return { page: 'analysis-entry', id: query.entry, tab: 'analysis' };
+  }
   const h = decodeURIComponent(location.hash.slice(1));
   if (h.startsWith('solution=')) return { page: 'solution', id: h.slice(9), tab: 'iterations' };
   // the linking round: the objective's page (Margin) and one page per spec, feedback note or source (Wiki)
@@ -71,6 +81,8 @@ async function main() {
   const state = await json(STATE);
   if (bar) bar.state = state;
   let shown = null;
+  let repositoryView = null;
+  let analysisNote = null;
   let wantNeeds = false;
 
   const scrollNeeds = () => {
@@ -86,8 +98,47 @@ async function main() {
     if (key === shown) { if (wantNeeds) scrollNeeds(); return; }
     const first = shown === null;
     shown = key;
+    repositoryView?.abort();
+    analysisNote?.destroy();
+    analysisNote = null;
     window.__dash.ready = false;
     window.__dash.page = r.page;
+    if (r.page === 'analysis-entry') {
+      const row = state.analysis?.find((item) => item.id === r.id);
+      const back = document.createElement('a');
+      back.href = '#analysis';
+      back.textContent = '← Analysis';
+      view.replaceChildren(back);
+      window.scrollTo(0, 0);
+      if (row) {
+        document.title = `${row.title || row.path} · ${state.box || 'Dashboard'}`;
+        analysisNote = mountNotePage(view, {
+          text: row._note ?? rowDoc(row), title: row.title || row.path,
+          path: row.path, url: row.url, site: new URL('../', STATE).href,
+        });
+        await analysisNote.ready;
+      } else {
+        const message = document.createElement('p');
+        message.textContent = 'Analysis entry not found.';
+        view.append(message);
+      }
+      if (shown === key) window.__dash.ready = true;
+      return;
+    }
+    if (r.page === 'files' || r.page === 'skills') {
+      repositoryView = new AbortController();
+      const { signal } = repositoryView;
+      // The native host can bundle this router independently of the repo-specific dashboard URL.
+      const module = new URL('../dashboard/viewer/src/components/bb-workspace-files.js', STATE).href;
+      const { mountWorkspaceFiles } = await import(/* @vite-ignore */ module);
+      if (signal.aborted) return;
+      document.title = `${r.page === 'files' ? 'Files' : 'Skills'} · ${state.box || 'Dashboard'}`;
+      if (!first) window.scrollTo(0, 0);
+      await mountWorkspaceFiles(view, { page: r.page, stateUrl: STATE, ref: state.source?.ref || state.ref,
+        repository: state.about?.url, path: r.query?.path, signal });
+      if (!signal.aborted) window.__dash.ready = true;
+      return;
+    }
     const { t, url } = await templateFor(state, r);
     document.title = `${r.page === 'solution' ? `${r.id} · ` : ''}${t.name} · ${state.box || 'Dashboard'}`;
     const el = document.createElement('bb-page');

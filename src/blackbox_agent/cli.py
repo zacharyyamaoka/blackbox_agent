@@ -7,11 +7,15 @@ import argparse
 import errno
 import functools
 import http.server
+import json
+import posixpath
+import re
 import shutil
 import signal
 import sys
 import tempfile
 from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from blackbox_agent import __version__
 from blackbox_agent.site import PKG, BoxError, build
@@ -50,11 +54,14 @@ def _serve(a: argparse.Namespace) -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     try:
         out = tmp / "site"
-        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(out))
+        snapshot = {}
+        handler = functools.partial(_workspace_handler(Path(a.box).expanduser().resolve(), snapshot, not a.public),
+                                    directory=str(out))
         with _server(a.port, handler) as server:  # bound before the build: a busy --port fails at once
             # WHY local by default: on the author's machine every citation should open at its words (the linking ask:
             # "when I look at it locally I want it to all be fully fully linked"); --public previews what Pages shows
             record = build(Path(a.box), out, a.ref, local=not a.public, site_cache=a.site_cache)
+            snapshot["ref"] = record["ref"]
             port = server.server_address[1]
             lk = record.get("links") or {}
             linked = (f"; sources: {lk['located']} of {lk['private']} private resolve, {lk['broken']} broken"
@@ -69,6 +76,79 @@ def _serve(a: argparse.Namespace) -> int:
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return 0
+
+
+def _workspace_handler(box: Path, snapshot: dict, local: bool):
+    from blackbox_agent import transcripts, workspace_files
+
+    class Handler(http.server.SimpleHTTPRequestHandler):
+        def do_GET(self):
+            if not self._workspace():
+                super().do_GET()
+
+        def do_HEAD(self):
+            if not self._workspace(head=True):
+                super().do_HEAD()
+
+        def _workspace(self, *, head: bool = False) -> bool:
+            url = urlsplit(self.path)
+            private_root = f"/{transcripts.SITE_PATH.as_posix()}"
+            path = '/' + posixpath.normpath(unquote(url.path)).lstrip('/')
+            private = path == private_root or path.startswith(private_root + '/')
+            if not private and url.path not in (workspace_files.INDEX, workspace_files.FILE):
+                return False
+            hosts = {f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}"}
+            host = self.headers.get("Host")
+            origin = self.headers.get("Origin")
+            if (not local or host not in hosts or self.headers.get("Sec-Fetch-Site") == "cross-site"
+                    or (origin is not None and origin != f"http://{host}")):
+                self.send_error(404)
+                return True
+            query = parse_qs(url.query)
+            current = snapshot.get("ref")
+            ref = query.get("ref", [current])
+            if not current or ref != [current]:
+                self.send_error(404)
+                return True
+            if private:
+                name = path.removeprefix(private_root + '/')
+                if not re.fullmatch(rf"(?:index|{transcripts.SESSION}-\d+)\.json", name):
+                    self.send_error(404)
+                    return True
+                try:
+                    body = (Path(self.directory) / transcripts.SITE_PATH / name).read_bytes()
+                except OSError:
+                    self.send_error(404)
+                    return True
+                self._json_body(body, head)
+                return True
+            try:
+                if url.path == workspace_files.INDEX:
+                    result = workspace_files.manifest(box, current)
+                else:
+                    path, = query.get("path", [""])
+                    result = workspace_files.preview(box, current, path)
+            except (ValueError, workspace_files.WorkspaceFileNotFound):
+                self.send_error(404)
+                return True
+            except workspace_files.WorkspaceFilesError:
+                self.send_error(500, "The Git snapshot could not be read.")
+                return True
+            self._json_body(json.dumps(result, ensure_ascii=False).encode("utf-8"), head)
+            return True
+
+        def _json_body(self, body: bytes, head: bool):
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+            self.end_headers()
+            if not head:
+                self.wfile.write(body)
+
+    return Handler
 
 
 def _new(a: argparse.Namespace) -> int:
@@ -128,10 +208,11 @@ def _review(a: argparse.Namespace) -> int:
 
 
 def _skill(a: argparse.Namespace) -> int:
+    path = SKILL if a.name == "blackbox" else SKILL.parent / a.name / "SKILL.md"
     if a.path:
-        print(SKILL)
+        print(path)
     else:
-        sys.stdout.write(SKILL.read_text())
+        sys.stdout.write(path.read_text())
     return 0
 
 
@@ -150,7 +231,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--site-cache", action="store_true",
                    help="opt in to the site cache (a service worker: a dashboard switch asks the server for the build record only); "
                         "off by default, which removes a worker an earlier build installed (viewer CONTRACT §18.5)")
-    p.add_argument("--handoff-local", action="store_true", help="include committed agent context for loopback serving")
+    p.add_argument("--handoff-local", action="store_true", help="include agent context and private transcripts for trusted loopback serving")
     p.set_defaults(run=_build)
 
     p = sub.add_parser("serve", help="build the box into a temporary folder and serve it on 127.0.0.1")
@@ -200,6 +281,7 @@ def parser() -> argparse.ArgumentParser:
     p.set_defaults(run=_review)
 
     p = sub.add_parser("skill", help="print the blackbox loop (the skill: read, propose, evaluate, rebuild, commit)")
+    p.add_argument("name", nargs="?", default="blackbox", choices=["blackbox", "landing-page"])
     p.add_argument("--path", action="store_true", help="print the SKILL.md path instead (to link it as a skill)")
     p.set_defaults(run=_skill)
     return ap

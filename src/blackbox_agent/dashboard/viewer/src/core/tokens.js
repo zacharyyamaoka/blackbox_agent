@@ -13,11 +13,14 @@ const LIGHT = `
   --bb-hover: var(--data-hover, var(--accent, #f4f4f5));
   --bb-accent: var(--data-accent, var(--primary, #2563eb));
   --bb-on-accent: var(--data-on-accent, var(--primary-foreground, #ffffff));
-  --bb-warn: var(--data-warn, #c98a0c);
+  /* WHY #a16207, not #c98a0c: the old amber read 2.95:1 as text on white (a gate verdict's "!", theme_check.py 2026-11-30) */
+  --bb-warn: var(--data-warn, #a16207);
   --bb-good: var(--data-good, #1a8a5a);
   --bb-card: var(--bb-bg);
   --bb-grid: rgba(20, 24, 31, 0.08);
-  --bb-faint: #8a929c;
+  /* WHY #737b86, not #8a929c: the lighter grey read 2.9:1 on a tinted card (theme_check.py, 2026-11-30); this clears 3:1 on
+     every light surface the viewer draws (white, --bb-subtle, the accent tints) and stays quieter than --bb-muted. */
+  --bb-faint: #737b86;
   --bb-best: #e8741c;
   --bb-best-fill: rgba(232, 116, 28, 0.12);
   --bb-newbest: #2a9d3a;
